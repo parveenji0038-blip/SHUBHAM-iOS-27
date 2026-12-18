@@ -1,0 +1,64 @@
+name: Build IPA
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Find and Extract Source
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/src"
+          ZIP=$(find . -maxdepth 3 -type f -name "*.zip" \
+            -not -path './.git/*' | head -n 1)
+          if [ -n "$ZIP" ]; then
+            echo "Extracting: $ZIP"
+            unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+            ROOT="$RUNNER_TEMP/src"
+          else
+            SCRIPT=$(find . -type f -name build.sh \
+              -not -path './.git/*' | head -n 1)
+            if [ -z "$SCRIPT" ]; then
+              echo "ERROR: Source ZIP or build.sh not found"
+              exit 1
+            fi
+            ROOT="$(dirname "$SCRIPT")"
+          fi
+          SCRIPT=$(find "$ROOT" -type f -name build.sh | head -n 1)
+          if [ -z "$SCRIPT" ]; then
+            echo "ERROR: build.sh not found"
+            exit 1
+          fi
+          DIR=$(dirname "$SCRIPT")
+          echo "SRC_DIR=$DIR" >> "$GITHUB_ENV"
+      - name: Select Xcode
+        run: |
+          set -e
+          LATEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$LATEST/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build IPA
+        working-directory: ${{ env.SRC_DIR }}
+        run: |
+          set -e
+          chmod +x build.sh
+          bash build.sh
+          echo "Checking IPA..."
+          find . -type f -name "*.ipa" -print
+          if ! find . -type f -name "*.ipa" | grep -q .; then
+            echo "ERROR: IPA generation failed"
+            exit 1
+          fi
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHADOW-IOS-IPA
+          path: ${{ env.SRC_DIR }}/**/*.ipa
+          if-no-files-found: error
+          retention-days: 7
